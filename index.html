@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Limit Explorer</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{--bg:#f4f6fa;--card:#fff;--fg:#1c2330;--muted:#667085;--accent:#2563eb;--line:#d9dfe9;--good:#15803d;--bad:#b42318;
+box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);color-scheme:light}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#12161d;--card:#1b212c;--fg:#e6eaf2;--muted:#9aa5b8;--accent:#6ea0ff;--line:#2d3647;--good:#4ade80;--bad:#f87171;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#12161d;--card:#1b212c;--fg:#e6eaf2;--muted:#9aa5b8;--accent:#6ea0ff;--line:#2d3647;--good:#4ade80;--bad:#f87171;color-scheme:dark}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;line-height:1.45}
+main{max-width:900px;margin:0 auto;padding:16px}
+h1{font-size:1.4rem;margin:4px 0 12px}
+h2{font-size:1rem;margin:0 0 8px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px;margin-bottom:12px}
+.row{display:flex;flex-wrap:wrap;gap:10px}
+label{display:flex;flex-direction:column;font-size:.8rem;color:var(--muted);flex:1 1 150px}
+input{font:inherit;padding:8px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--fg);margin-top:3px}
+button{font:inherit;padding:8px 14px;border:0;border-radius:6px;background:var(--accent);color:#fff;cursor:pointer}
+button.alt{background:var(--bg);color:var(--fg);border:1px solid var(--line);padding:5px 9px;font-size:.8rem}
+.fn{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:1.05rem;margin:8px 0}
+.tw{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.85rem}
+th,td{text-align:right;padding:4px 8px;border-bottom:1px solid var(--line)}
+th{color:var(--muted);font-weight:600}
+.good{color:var(--good);font-weight:600}.bad{color:var(--bad);font-weight:600}
+.err{color:var(--bad)}
+canvas{width:100%;height:auto;display:block;border:1px solid var(--line);border-radius:8px;background:var(--bg)}
+.small{font-size:.8rem;color:var(--muted)}
+</style>
+</head>
+<body>
+<main>
+<h1>Limit Explorer</h1>
+<div class="card">
+  <div class="row">
+    <label>P(x), top: coefficients from x^0 upward<input id="p" value="-1, 0, 1"></label>
+    <label>Q(x), bottom: coefficients from x^0 upward<input id="q" value="-1, 1"></label>
+    <label style="flex:0 1 110px">Point a<input id="a" value="1"></label>
+  </div>
+  <div class="row" style="margin-top:10px;align-items:center">
+    <button id="go">Analyze</button>
+    <span class="small">Examples:</span>
+    <button class="alt" data-ex="-1,0,1|-1,1|1">(x²−1)/(x−1)</button>
+    <button class="alt" data-ex="1|0,1|0">1/x</button>
+    <button class="alt" data-ex="1|0,0,1|0">1/x²</button>
+    <button class="alt" data-ex="-4,0,1|-2,1|2">(x²−4)/(x−2)</button>
+    <button class="alt" data-ex="1,0,1|1|3">x²+1</button>
+  </div>
+  <div class="fn" id="fn"></div>
+  <div class="small">Example: x² − 1 is typed as -1, 0, 1 (a missing power is 0).</div>
+</div>
+<div id="out"></div>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+let P,Q,a;
+const ev=(c,x)=>{let r=0;for(let i=c.length-1;i>=0;i--)r=r*x+c[i];return r};
+const f=x=>{if(Math.abs(ev(Q,x))<1e-9)x+=1e-7;return ev(P,x)/ev(Q,x)};
+const clean=v=>Math.round(v*1e4)/1e4+0;
+const parse=s=>{const v=s.split(/[\s,]+/).filter(x=>x!=="").map(Number);return v.length&&v.every(isFinite)?v:null};
+function poly(c){let t="";for(let i=c.length-1;i>=0;i--){let k=c[i];if(k===0)continue;
+ t+=t===""?(k<0?"-":""):(k<0?" - ":" + ");k=Math.abs(k);
+ if(k!==1||i===0)t+=k;if(i>=1)t+="x";if(i>1)t+="^"+i}
+ return t===""?"0":t}
+const tbl=(head,rows)=>'<div class="tw"><table><tr>'+head.map(h=>'<th>'+h+'</th>').join('')+'</tr>'+
+ rows.map(r=>'<tr>'+r.map(c=>'<td>'+c+'</td>').join('')+'</tr>').join('')+'</table></div>';
+const card=(t,b)=>'<div class="card"><h2>'+t+'</h2>'+b+'</div>';
+const endTxt=v=>Math.abs(v)>1e4?(v>0?"+∞":"−∞"):String(clean(v));
+
+function run(){
+ P=parse($('p').value);Q=parse($('q').value);a=parseFloat($('a').value);
+ if(!P||!Q||!isFinite(a)||Q.every(c=>c===0)){$('out').innerHTML='<p class="err">Please enter numbers only (separated by commas). Q must not be all zeros.</p>';return}
+ $('fn').textContent="f(x) = ("+poly(P)+") / ("+poly(Q)+"),  a = "+a;
+ let o="";
+ // 1. table
+ let rows=[];for(let k=1;k<=6;k++){const h=Math.pow(10,-k);rows.push([h.toFixed(6),f(a-h).toFixed(6),f(a+h).toFixed(6)])}
+ o+=card("Table: approaching a from both sides",tbl(["h","f(a−h)","f(a+h)"],rows));
+ // 2. verdict + continuity
+ const h=1e-6,L=f(a-h),R=f(a+h),lB=Math.abs(L)>1e4,rB=Math.abs(R)>1e4;
+ let type=0,lim=0;
+ if(lB&&rB&&L>0&&R>0)type=2;else if(lB&&rB&&L<0&&R<0)type=3;
+ else if(!lB&&!rB&&Math.abs(L-R)<1e-3){type=1;lim=clean((L+R)/2)}
+ let v=type===1?'<span class="good">Limit = '+lim+' (exists)</span>':
+  type===2?'<span class="good">Limit = +∞ (both sides go up)</span>':
+  type===3?'<span class="good">Limit = −∞ (both sides go down)</span>':
+  '<span class="bad">Limit does NOT exist (the two sides disagree)</span>';
+ const defined=Math.abs(ev(Q,a))>1e-9,fa=defined?clean(f(a)):null;
+ let c;
+ if(!defined)c='f('+a+') is undefined → <span class="bad">NOT continuous</span>'+(type===1?' (removable)':type===0?' (limit does not exist)':' (infinite discontinuity)');
+ else if(type===1&&Math.abs(fa-lim)<1e-3)c='f('+a+') = '+fa+' equals the limit → <span class="good">continuous</span>';
+ else c='f('+a+') = '+fa+' is not equal to the limit → <span class="bad">NOT continuous</span>';
+ o+=card("Verdict",'<p>'+v+'</p><p>'+c+'</p>');
+ // 3. infinity
+ rows=[];for(let k=1;k<=6;k++){const x=Math.pow(10,k);rows.push([x,f(x).toFixed(4),f(-x).toFixed(4)])}
+ const p=f(1e6),m=f(-1e6),pF=Math.abs(p)<=1e4,mF=Math.abs(m)<=1e4;
+ let ha=pF&&mF&&Math.abs(p-m)<1e-3?'Horizontal asymptote: <b>y = '+clean(p)+'</b>':
+  (pF||mF)?(pF?'Horizontal asymptote on the right: <b>y = '+clean(p)+'</b> ':'')+(mF?'Horizontal asymptote on the left: <b>y = '+clean(m)+'</b>':''):
+  'No horizontal asymptote';
+ o+=card("Limits at ±∞ and horizontal asymptote",tbl(["x","f(x)","f(−x)"],rows)+
+  '<p>x → +∞: <b>'+endTxt(p)+'</b> &nbsp; x → −∞: <b>'+endTxt(m)+'</b></p><p>'+ha+'</p>');
+ // 4. vertical asymptotes
+ o+=card("Vertical asymptotes",'<div class="row" style="align-items:end"><label style="flex:0 1 110px">Scan from<input id="lo" value="'+(window.lastLo??-3)+'"></label>'+
+  '<label style="flex:0 1 110px">Scan to<input id="hi" value="'+(window.lastHi??3)+'"></label><button id="scan">Scan</button></div><p id="vres"></p>');
+ // 5. graph
+ o+=card("Graph around a",'<canvas id="cv" width="640" height="300"></canvas><p class="small">x from '+(a-3)+' to '+(a+3)+
+  '. Dashed line: x = a. Open circle: the limit value (a hole if f(a) is undefined). Filled circle: f(a).</p>');
+ $('out').innerHTML=o;
+ $('scan').onclick=()=>{window.lastLo=$('lo').value;window.lastHi=$('hi').value;scan()};
+ scan();draw(type,lim,defined,fa);
+}
+function scan(){
+ const lo=parseFloat($('lo').value),hi=parseFloat($('hi').value);
+ if(!isFinite(lo)||!isFinite(hi)||hi<=lo){$('vres').innerHTML='<span class="err">Enter a valid interval.</span>';return}
+ const step=0.01,n=Math.round((hi-lo)/step),found=[];
+ for(let i=1;i<n;i++){
+  const v0=Math.abs(f(lo+(i-1)*step)),v1=Math.abs(f(lo+i*step)),v2=Math.abs(f(lo+(i+1)*step));
+  if(v1>50&&v1>v0&&v1>=v2)found.push(Math.round((lo+i*step)*100)/100+0);
+ }
+ $('vres').innerHTML=found.length?found.map(x=>'Vertical asymptote near <b>x = '+x+'</b>').join('<br>'):'No vertical asymptote found in ['+lo+', '+hi+'].';
+}
+function draw(type,lim,defined,fa){
+ const cv=$('cv'),g=cv.getContext('2d'),W=cv.width,H=cv.height,css=getComputedStyle(document.documentElement);
+ const fg=css.getPropertyValue('--fg').trim(),mu=css.getPropertyValue('--muted').trim(),ac=css.getPropertyValue('--accent').trim();
+ const x0=a-3,x1=a+3,ys=[];
+ for(let i=0;i<=W;i++)ys.push(f(x0+(x1-x0)*i/W));
+ const s=ys.filter(isFinite).sort((u,w)=>u-w);
+ let lo=s[Math.floor(s.length*.05)],hi=s[Math.floor(s.length*.95)];
+ if(type===1){lo=Math.min(lo,lim);hi=Math.max(hi,lim)}
+ if(hi-lo<1){const mid=(hi+lo)/2;lo=mid-1;hi=mid+1}
+ const pad=(hi-lo)*.15;lo-=pad;hi+=pad;const R=hi-lo;
+ const X=x=>(x-x0)/(x1-x0)*W,Y=y=>H-(y-lo)/R*H;
+ g.clearRect(0,0,W,H);g.lineWidth=1;g.strokeStyle=mu;
+ if(lo<0&&hi>0){g.beginPath();g.moveTo(0,Y(0));g.lineTo(W,Y(0));g.stroke()}
+ if(x0<0&&x1>0){g.beginPath();g.moveTo(X(0),0);g.lineTo(X(0),H);g.stroke()}
+ g.setLineDash([5,4]);g.strokeStyle=fg;g.beginPath();g.moveTo(X(a),0);g.lineTo(X(a),H);g.stroke();g.setLineDash([]);
+ g.strokeStyle=ac;g.lineWidth=2.5;g.beginPath();let pen=false;
+ for(let i=0;i<=W;i++){const v=ys[i];
+  if(!isFinite(v)||v<lo-R||v>hi+R){pen=false;continue}
+  if(pen&&Math.abs(v-ys[i-1])>R*.8)pen=false;
+  if(!pen){g.moveTo(i,Y(v));pen=true}else g.lineTo(i,Y(v))}
+ g.stroke();
+ g.lineWidth=2;g.strokeStyle=fg;g.fillStyle=fg;
+ if(type===1){g.beginPath();g.arc(X(a),Y(lim),6,0,7);
+  if(defined&&Math.abs(fa-lim)<1e-3)g.fill();else{g.fillStyle=css.getPropertyValue('--card').trim();g.fill();g.stroke()}}
+ if(defined&&isFinite(fa)&&!(type===1&&Math.abs(fa-lim)<1e-3)){g.fillStyle=fg;g.beginPath();g.arc(X(a),Y(fa),5,0,7);g.fill()}
+}
+$('go').onclick=()=>{window.lastLo=undefined;window.lastHi=undefined;run()};
+document.querySelectorAll('[data-ex]').forEach(b=>b.onclick=()=>{
+ const [p,q,x]=b.dataset.ex.split('|');$('p').value=p.replace(/,/g,', ');$('q').value=q.replace(/,/g,', ');$('a').value=x;run()});
+run();
+</script>
+</body>
+</html>
